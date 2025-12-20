@@ -3,6 +3,7 @@ import sys
 import time
 import math
 import re
+import csv
 
 from datetime import datetime
 
@@ -22,9 +23,8 @@ def haversine(lat1, lon1, lat2, lon2):
     return distance
 
 def estimate_latency(distance_km):
-    # return 50
-    # Speed of light in fiber optics is approximately 200,000 km/s
-    speed_of_light_km_per_ms = 200  # km/ms
+    # Speed of light in fiber optics is approximately 204,000 km/s
+    speed_of_light_km_per_ms = 204  # km/ms
     latency_ms = distance_km / speed_of_light_km_per_ms
     return math.floor(latency_ms)
         
@@ -33,10 +33,10 @@ def emulate_latency(num_nodes, node_locations):
         return
             
     client = docker.from_env()
-    network_name = 'cassandra-network'
+    network_name = config["network_name"]
 
     for i in range(num_nodes):
-        src = f'cassandra-node{i + 1}'
+        src = f'{config["node_name"]}{i + 1}'
         src_container = client.containers.get(src)
         exec_command = f"tc qdisc del dev eth0 root"
         debug(f"{src} {exec_command}")
@@ -51,8 +51,8 @@ def emulate_latency(num_nodes, node_locations):
     # Add specific latencies based on geographical distances
     for i in range(num_nodes):
         for j in range(i + 1, num_nodes):
-            src = f'cassandra-node{i + 1}'
-            dst = f'cassandra-node{j + 1}'
+            src = f'{config["node_name"]}{i + 1}'
+            dst = f'{config["node_name"]}{j + 1}'
             lat1, lon1 = node_locations[i]
             lat2, lon2 = node_locations[j]
             distance = haversine(lat1, lon1, lat2, lon2)
@@ -64,7 +64,7 @@ def emulate_latency(num_nodes, node_locations):
                 src_ip = src_container.attrs['NetworkSettings']['Networks'][network_name]['IPAddress']
                 
                 # Add latency from src to dst
-                exec_command = f"tc class add dev eth0 parent 1:1 classid 1:1 htb rate 100mbit"
+                exec_command = f"tc class add dev eth0 parent 1:1 classid 1:{j+1}0 htb rate 100mbit"
                 debug(f"{src} {exec_command}")
                 src_container.exec_run(exec_command) 
                 exec_command = f"tc qdisc add dev eth0 parent 1:{j+1}0 handle {j+1}0: netem delay {latency}ms"
@@ -84,7 +84,6 @@ def emulate_latency(num_nodes, node_locations):
                 exec_command = f"tc filter add dev eth0 protocol ip parent 1:0 prio 1 u32 match ip dst {src_ip} flowid 1:{i+1}0"
                 debug(f"{dst} {exec_command}")
                 dst_container.exec_run(exec_command)
-
 
                 latency = 2 * latency
                 debug(f"Added {latency:.2f}ms ping latency between '{src}' and '{dst}' (distance: {distance:.2f} km).")
